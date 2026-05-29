@@ -20,7 +20,7 @@
 │  │  │ Page     │  │  Pages   │  │  Pages      │   │  │
 │  │  └────┬─────┘  └────┬─────┘  └──────┬──────┘   │  │
 │  │       │             │               │          │  │
-│  │  ┌────▼──────────────▼───────────────▼───────┐ │  │
+│  │  ┌────▼─────────────▼───────────────▼────────┐ │  │
 │  │  │         Reactive Data Layer               │ │  │
 │  │  │  (stores.ts + autoRefresh + HonchoClient) │ │  │
 │  │  └────────────────┬──────────────────────────┘ │  │
@@ -32,8 +32,8 @@
 │                      ▼                               │
 │  ┌────────────────────────────────────────────────┐  │
 │  │         nginx (port 3000)                      │  │
-│  │  /               → static SPA files            │  │
-│  │  /_app/         → immutable hashed assets      │  │
+│  │  /             → static SPA files              │  │
+│  │  /_app/        → immutable hashed assets       │  │
 │  │  /api/v3/*     → /v3/* → honcho-api:8000       │  │
 │  │  /api/logs/*   → /logs/* → host:9999           │  │
 │  │  /api/health   → /health → honcho-api:8000     │  │
@@ -45,7 +45,7 @@
 │  │  Redis :6379       │  │                        │  │
 │  │  Deriver           │  │                        │  │
 │  └────────────────────┘  └────────────────────────┘  │
-│                  Docker Network                       │
+│                  Docker Network                      │
 └──────────────────────────────────────────────────────┘
 ```
 
@@ -68,28 +68,28 @@
 ### 2.1 Store Architecture
 
 ```
-┌─────────────────────────────────────────────────────────────┐
-│                     Svelte Components                       │
-│  (subscribe to stores via $store syntax)                    │
-└──────────────────────────┬──────────────────────────────────┘
+┌────────────────────────────────────────────────────────────┐
+│                     Svelte Components                      │
+│  (subscribe to stores via $store syntax)                   │
+└──────────────────────────┬─────────────────────────────────┘
                            │ read / write
-┌──────────────────────────▼──────────────────────────────────┐
-│                    Module-Level Stores                      │
-│  workspaceId, workspaces, peers, sessions, loading, error   │
-│  theme, reducedMotion                                       │
-└──────────────────────────┬──────────────────────────────────┘
+┌──────────────────────────▼─────────────────────────────────┐
+│                    Module-Level Stores                     │
+│  workspaceId, workspaces, peers, sessions, loading, error  │
+│  theme, reducedMotion                                      │
+└──────────────────────────┬─────────────────────────────────┘
                            │ load*() functions
-┌──────────────────────────▼──────────────────────────────────┐
-│                   autoRefresh (realtime.ts)                 │
-│  Wraps any async fn with polling + Svelte 5 reactivity      │
-│  Used by: Monitoring page, Dashboard overview               │
-└──────────────────────────┬──────────────────────────────────┘
+┌──────────────────────────▼─────────────────────────────────┐
+│                   autoRefresh (realtime.ts)                │
+│  Wraps any async fn with polling + Svelte 5 reactivity     │
+│  Used by: Monitoring page, Dashboard overview              │
+└──────────────────────────┬─────────────────────────────────┘
                            │ fetch()
-┌──────────────────────────▼──────────────────────────────────┐
-│                   HonchoClient (honcho.ts)                  │
-│  Typed API client; all methods return Promises              │
-│  Base URL: /api/v3 (proxied through nginx)                  │
-└──────────────────────────┬──────────────────────────────────┘
+┌──────────────────────────▼─────────────────────────────────┐
+│                   HonchoClient (honcho.ts)                 │
+│  Typed API client; all methods return Promises             │
+│  Base URL: /api/v3 (proxied through nginx)                 │
+└──────────────────────────┬─────────────────────────────────┘
                            │ HTTP
                     ┌──────▼────────┐
                     │  nginx :3000  │

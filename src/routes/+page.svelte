@@ -88,12 +88,12 @@
 
   // ── Derived ──────────────────────────────────────────────────
   const sortedSessions = $derived(
-    [...(get(sessions) || [])]
+    [...($sessions || [])]
       .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
       .slice(0, 5)
   );
 
-  const currentWorkspace = $derived(get(workspaceId));
+  const currentWorkspace = $derived($workspaceId);
 
   function timeAgo(date: string) {
     const diff = Date.now() - new Date(date).getTime();
@@ -142,12 +142,12 @@
   <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-4" aria-live="polite" aria-atomic="true">
     <div class="bg-card border border-border rounded-lg p-4 hover:shadow-md transition-shadow">
       <div class="text-sm text-muted-foreground">Peers</div>
-      <div class="text-2xl font-bold mt-1 text-info">{get(peers).length}</div>
+      <div class="text-2xl font-bold mt-1 text-info">{$peers.length}</div>
     </div>
 
     <div class="bg-card border border-border rounded-lg p-4 hover:shadow-md transition-shadow">
       <div class="text-sm text-muted-foreground">Sessions</div>
-      <div class="text-2xl font-bold mt-1">{get(sessions).length}</div>
+      <div class="text-2xl font-bold mt-1">{$sessions.length}</div>
     </div>
 
     <div class="bg-card border border-border rounded-lg p-4 hover:shadow-md transition-shadow">

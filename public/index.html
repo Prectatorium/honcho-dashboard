@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Honcho Dashboard</title>
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+  <div id="app">
+    <nav id="sidebar">
+      <div class="sidebar-header">
+        <h1>🦉 Honcho</h1>
+        <select id="workspace-select"><option>Loading…</option></select>
+      </div>
+      <ul class="nav-list">
+        <li class="nav-item active" data-route="overview">📊 Overview</li>
+        <li class="nav-item" data-route="peers">👥 Peers</li>
+        <li class="nav-item" data-route="sessions">💬 Sessions</li>
+        <li class="nav-item" data-route="chat">🗣️ Dialectic Chat</li>
+        <li class="nav-item" data-route="monitoring">📈 Monitoring</li>
+        <li class="nav-item" data-route="logs">📜 Log Tail</li>
+      </ul>
+    </nav>
+    <main id="content">
+      <div id="loading">Loading…</div>
+    </main>
+  </div>
+  <script src="app.js"></script>
+</body>
+</html>
