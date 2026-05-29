@@ -1,0 +1,23 @@
+{
+  "name": "honcho-dashboard",
+  "type": "module",
+  "private": true,
+  "version": "1.0.0",
+  "scripts": {
+    "dev": "vite dev",
+    "build": "vite build && node scripts/fix-build.js",
+    "preview": "vite preview"
+  },
+  "devDependencies": {
+    "@sveltejs/adapter-static": "^3.0.0",
+    "@sveltejs/kit": "^2.61.1",
+    "@sveltejs/vite-plugin-svelte": "^7.1.2",
+    "@tailwindcss/vite": "^4.3.0",
+    "@types/node": "^20.0.0",
+    "svelte": "^5.55.9",
+    "tailwindcss": "^4.3.0",
+    "typescript": "^5.7.3",
+    "vite": "^8.0.0",
+    "openapi-typescript": "^7.13.0"
+  }
+}
