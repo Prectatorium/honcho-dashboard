@@ -31,25 +31,27 @@ pnpm build      # Production build → ./build/
 pnpm preview    # Preview production build locally
 ```
 
-### Docker Deployment (recommended)
+Or use `make`:
 
 ```bash
-cd ~/honcho-dashboard
-pnpm build
-
-# Copy build output to the nginx container
-docker cp build/index.html honcho-dashboard:/usr/share/nginx/html/index.html
-docker cp -r build/_app honcho-dashboard:/usr/share/nginx/html/_app
-
-# Reload nginx
-docker exec honcho-dashboard nginx -s reload
+make build      # Build SvelteKit output
+make deploy    # Build + nginx reload (for code/nginx changes)
+make rebuild   # Build + full container restart (rare)
 ```
 
-Or use the update script:
+### Docker Deployment
+
+The dashboard runs as a bind-mounted nginx container alongside the Honcho stack. Build artifacts and nginx config are mounted from the host — no image rebuild needed for dashboard updates.
 
 ```bash
-./scripts/update-dashboard.sh
+# After code changes:
+cd ~/honcho-dashboard && make deploy
+
+# Full stack restart (preserves data volumes):
+cd ~/honcho-deploy && docker-compose down && docker-compose up -d
 ```
+
+The dashboard survives `docker-compose down/up` cycles without manual redeploy because `build/` and `nginx/default.conf` are bind-mounted from the host.
 
 ---
 
@@ -86,8 +88,7 @@ nginx/
 └── default.conf              # nginx config: SPA routing + API proxy + log-sidecar
 
 scripts/
-├── fix-build.js              # Post-build fix for document.currentScript null
-└── update-dashboard.sh       # Build + deploy script
+└── fix-build.js              # RETIRED — SvelteKit 2.61 fixed the upstream issue
 ```
 
 ---
@@ -96,13 +97,13 @@ scripts/
 
 All API calls go through nginx at `/api/*`:
 
-| Browser Request | → nginx rewrites to | → Honcho API |
-|----------------|---------------------|--------------|
+| Browser Request | → nginx rewrites to | → Backend |
+|----------------|---------------------|-----------|
 | `/api/v3/workspaces/list` | `/v3/workspaces/list` | `http://api:8000` |
 | `/api/v3/workspaces/{id}/peers/list` | `/v3/workspaces/{id}/peers/list` | `http://api:8000` |
 | `/api/v3/workspaces/{id}/queue/status` | `/v3/workspaces/{id}/queue/status` | `http://api:8000` |
 | `/api/health` | `/health` | `http://api:8000` |
-| `/api/logs/{service}` | `/logs/{service}` | `http://log-sidecar:9999` |
+| `/api/logs/{service}` | `/logs/{service}` | `http://honcho-log-sidecar:9999` |
 
 This eliminates CORS entirely — the browser talks only to `localhost:3000`.
 
@@ -116,6 +117,7 @@ This eliminates CORS entirely — the browser talks only to `localhost:3000`.
 - **Auto-refresh** — Monitoring page polls every 15s, dashboard every 30s, pauses when tab is hidden
 - **Error resilience** — Stale data retained on refresh failure, exponential backoff, dismissible error banner
 - **Accessibility** — Focus-visible rings, ARIA labels, `aria-live` on auto-updating regions, keyboard navigation
+- **Live log tail** — SSE streams from Docker log-sidecar, service selector (API/Deriver/DB/Redis/Dashboard)
 
 ---
 
@@ -134,3 +136,4 @@ This eliminates CORS entirely — the browser talks only to `localhost:3000`.
 - `DEPLOY.md` — Deployment guide, Docker config, security, troubleshooting
 - `UX_PLAN.md` — UI/UX modernization plan and phase breakdown
 - `docs/DASHBOARD_SPEC_AND_TEST_PLAN.md` — Full specification and test plan
+- `docs/SESSION_SUMMARY.md` — Deployment session notes

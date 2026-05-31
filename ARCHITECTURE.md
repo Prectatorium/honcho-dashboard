@@ -35,13 +35,13 @@
 │  │  /             → static SPA files              │  │
 │  │  /_app/        → immutable hashed assets       │  │
 │  │  /api/v3/*     → /v3/* → honcho-api:8000       │  │
-│  │  /api/logs/*   → /logs/* → host:9999           │  │
+│  │  /api/logs/*   → /logs/* → honcho-log-sidecar:9999 │  │
 │  │  /api/health   → /health → honcho-api:8000     │  │
 │  └────────────────────────────────────────────────┘  │
 │                                                      │
 │  ┌────────────────────┐  ┌────────────────────────┐  │
 │  │  Honcho API :8000  │  │  Log Sidecar :9999     │  │
-│  │  PostgreSQL :5432  │  │  (bridge network)      │  │
+│  │  PostgreSQL :5432  │  │  (same network)        │  │
 │  │  Redis :6379       │  │                        │  │
 │  │  Deriver           │  │                        │  │
 │  └────────────────────┘  └────────────────────────┘  │
@@ -59,7 +59,7 @@
 | **API Client** | `HonchoClient` class | Thin wrapper over `fetch`; typed via OpenAPI-generated types |
 | **Reverse Proxy** | nginx (Alpine) | Serves static SPA + proxies `/api/*`; eliminates CORS |
 | **Build Output** | Static (`adapter-static`) | No Node.js server in production; nginx serves pre-built files |
-| **Container** | Multi-stage Docker (node → nginx) | Small final image (~20MB) |
+|| **Container** | `nginx:alpine` with bind-mounted build output | No image rebuild for code changes; build on host, serve from container |
 
 ---
 

@@ -5,172 +5,127 @@
 
 ---
 
-## Quick Start
+## Architecture
 
-### Option 1: Standalone (no Docker)
+The dashboard runs as an `nginx:alpine` container with **bind-mounted** build artifacts and nginx config from the host:
 
-```bash
-cd ~/honcho-dashboard
-pnpm build
-pnpx serve build -p 3000
+```
+~/honcho-dashboard/build/          → /usr/share/nginx/html (read-only)
+~/honcho-dashboard/nginx/default.conf → /etc/nginx/conf.d/default.conf (read-only)
 ```
 
-**Requires:** nginx or reverse proxy for `/api/*` → `http://localhost:8000`
-
-### Option 2: Docker alongside Honcho (recommended)
-
-```bash
-cd ~/honcho-dashboard
-pnpm build
-
-# Deploy to running container
-tar cf - build/ | docker exec -i honcho-dashboard sh -c '
-  rm -rf /usr/share/nginx/html/_app /usr/share/nginx/html/index.html
-  cd / && tar xf -
-  mv /build/* /usr/share/nginx/html/
-  rm -rf /build
-'
-docker exec honcho-dashboard nginx -s reload
-```
-
-Or use the update script:
-
-```bash
-./scripts/update-dashboard.sh
-```
-
-Access at: `http://localhost:3000` or `http://192.168.88.102:3000`
+This means:
+- **No image rebuild** needed for dashboard code changes
+- **No `tar` deploy** step — files are live on the host
+- `docker-compose down/up` **preserves** the dashboard automatically
+- Only `nginx -s reload` needed after nginx config changes
 
 ---
 
-## Environment Variables
+## Common Operations
 
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `VITE_DEFAULT_WORKSPACE_ID` | `hermes` | Pre-selected workspace on first load |
+### Update dashboard code (HTML/CSS/JS)
+
+```bash
+cd ~/honcho-dashboard
+make deploy
+# Equivalent to: npx vite build && docker exec ... nginx -s reload
+```
+
+### Update nginx config
+
+```bash
+vim ~/honcho-dashboard/nginx/default.conf
+make deploy
+```
+
+### Full container restart (rare — dependency change, etc.)
+
+```bash
+cd ~/honcho-dashboard
+make rebuild
+# Equivalent to: npx vite build && cd ~/honcho-deploy && docker-compose restart honcho-dashboard
+```
+
+### Full stack restart (preserves data volumes)
+
+```bash
+cd ~/honcho-deploy
+docker-compose down && docker-compose up -d
+# Dashboard comes back automatically with current build + config
+```
+
+---
+
+## Docker Compose Configuration
+
+The dashboard and log-sidecar are defined in `docker-compose.override.yml` (auto-loaded alongside `docker-compose.yml`):
+
+```yaml
+# ~/honcho-deploy/docker-compose.override.yml
+services:
+  honcho-dashboard:
+    image: nginx:alpine
+    volumes:
+      - /home/mint/honcho-dashboard/build:/usr/share/nginx/html:ro
+      - /home/mint/honcho-dashboard/nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
+    ports:
+      - "3000:3000"
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+
+  log-sidecar:
+    image: honcho-deploy_log-sidecar:latest
+    container_name: honcho-log-sidecar
+    ports:
+      - "9999:9999"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    environment:
+      - PORT=9999
+      - HOST=0.0.0.0
+      - TAIL_LINES=200
+      - CONTAINER_API=honcho-deploy_api_1
+      - CONTAINER_DERIVER=honcho-deploy_deriver_1
+      - CONTAINER_DATABASE=honcho-deploy_database_1
+      - CONTAINER_REDIS=honcho-deploy_redis_1
+      - CONTAINER_DASHBOARD=honcho-deploy_honcho-dashboard_1
+    restart: unless-stopped
+```
 
 ---
 
 ## nginx Configuration
 
-The nginx container serves the static SPA and proxies API requests. Current config:
+The nginx config at `~/honcho-dashboard/nginx/default.conf` handles:
 
-```nginx
-server {
-    listen 3000;
-    server_name _;
-    root /usr/share/nginx/html;
-    index index.html;
+- **SPA routing** — all non-asset paths serve `index.html`
+- **Static assets** — `/_app/` served with 1-year cache (hashed filenames)
+- **API proxy** — `/api/*` → `http://api:8000` (Honcho API container)
+- **Log sidecar** — `/api/logs/*` → `http://honcho-log-sidecar:9999` (SSE streams)
+- **Health check** — `/api/health` → `http://api:8000/health`
+- **CORS** — dynamic origin reflection for LAN origins, preflight handled without `if`
+- **Security headers** — X-Frame-Options, X-Content-Type-Options, X-XSS-Protection
 
-    # SPA routing
-    location / {
-        try_files $uri $uri/ /index.html;
-        add_header Cache-Control "no-cache, must-revalidate";
-    }
-
-    # SvelteKit static assets
-    location /_app/ {
-        try_files $uri =404;
-        add_header Cache-Control "public, max-age=31536000, immutable";
-    }
-
-    # Log sidecar — SSE streams (via host gateway, different Docker network)
-    location /api/logs/ {
-        proxy_pass http://172.20.0.1:9999/logs/;
-        proxy_http_version 1.1;
-        proxy_set_header Host $host;
-        proxy_buffering off;
-        proxy_cache off;
-        chunked_transfer_encoding on;
-        proxy_read_timeout 86400s;
-        add_header Cache-Control "no-cache";
-    }
-
-    # Health check
-    location = /api/health {
-        proxy_pass http://api:8000/health;
-        proxy_set_header Host $host;
-    }
-
-    # All Honcho API endpoints
-    location /api/ {
-        if ($request_method = 'OPTIONS') {
-            add_header Access-Control-Allow-Origin "*";
-            add_header Access-Control-Allow-Methods "GET, POST, PUT, DELETE, OPTIONS";
-            add_header Access-Control-Allow-Headers "Content-Type, Authorization";
-            add_header Access-Control-Max-Age 600;
-            return 204;
-        }
-
-        rewrite ^/api(/.*)$ $1 break;
-        proxy_pass http://api:8000;
-        proxy_http_version 1.1;
-        proxy_set_header Host $host;
-        proxy_buffering off;
-        proxy_cache off;
-        chunked_transfer_encoding on;
-        add_header Access-Control-Allow-Origin "*";
-    }
-}
-```
-
-**Key points:**
-- `/api/v3/...` → `/v3/...` → `http://api:8000` (Honcho API container)
-- `/api/logs/...` → `/logs/...` → `http://172.20.0.1:9999` (log-sidecar, different Docker network)
-- `/api/health` → `/health` → `http://api:8000/health`
-- Rewrite is `rewrite ^/api(/.*)$ $1 break` (strips `/api` prefix, client already sends `/v3/...`)
-
-### Known Gotchas
-
-1. **Double `/v3` bug** — If rewrite is `rewrite ^/api(/.*)$ /v3$1`, requests to `/api/v3/...` become `/v3/v3/...`. Correct: `rewrite ^/api(/.*)$ $1 break`
-2. **Log-sidecar network isolation** — `honcho-log-sidecar` is on `bridge` network, `honcho-dashboard` is on `honcho-deploy_default`. Use host gateway IP (`172.20.0.1`) to reach log-sidecar.
-3. **`{@render children()}`** — In Svelte 5, use `<slot />` in `+layout.svelte` instead of `{@render children()}`. The latter compiles to an undefined `children` reference with adapter-static.
-4. **`document.currentScript` null** — In headless environments, `document.currentScript` can be `null`. The `scripts/fix-build.js` post-build script adds a `getElementById('app')` fallback.
+Key differences from the old config:
+- Log-sidecar reached via Docker DNS (`honcho-log-sidecar:9999`), not host gateway IP
+- CORS uses `$cors_origin` variable (set via `map`-like `if` blocks) instead of wildcard `*`
+- No `Access-Control-Allow-Credentials` with wildcard origin (invalid per spec)
 
 ---
 
-## Security
+## Data Persistence
 
-### Current State
+| Volume | Container | Path | Survives `down/up`? |
+|--------|-----------|------|---------------------|
+| `pgdata` | database | `/var/lib/postgresql/data/pgdata` | ✅ Yes |
+| `redis-data` | redis | `/data` | ✅ Yes |
+| bind-mount | dashboard | `/usr/share/nginx/html` | ✅ Yes (host filesystem) |
+| bind-mount | dashboard | `/etc/nginx/conf.d/default.conf` | ✅ Yes (host filesystem) |
 
-Self-hosted Honcho on `localhost:8000` requires no auth. The dashboard is LAN-only by default.
-
-### When Adding Auth
-
-1. Store the API key in Docker Compose environment or `.env` file (never in the browser)
-2. Inject at the nginx proxy level:
-   ```nginx
-   proxy_set_header Authorization "Bearer ${HONCHO_API_KEY}";
-   ```
-3. The browser never sees the key — all requests go through nginx
-
-### CORS
-
-Not an issue. nginx serves both dashboard and API from the same origin (`localhost:3000`).
-
----
-
-## Update Procedure
-
-```bash
-#!/bin/bash
-# scripts/update-dashboard.sh
-set -e
-
-cd ~/honcho-dashboard
-pnpm build
-
-# Deploy to container
-tar cf - build/ | docker exec -i honcho-dashboard sh -c '
-  rm -rf /usr/share/nginx/html/_app /usr/share/nginx/html/index.html
-  cd / && tar xf -
-  mv /build/* /usr/share/nginx/html/
-  rm -rf /build
-'
-
-docker exec honcho-dashboard nginx -s reload
-echo "Dashboard updated at http://localhost:3000"
-```
+**Do NOT use `docker-compose down -v`** unless you want to wipe Honcho data.
 
 ---
 
@@ -178,13 +133,13 @@ echo "Dashboard updated at http://localhost:3000"
 
 | Symptom | Cause | Fix |
 |---------|-------|-----|
-| Blank white page | `{@render children()}` in layout | Use `<slot />` instead |
-| Blank white page | `document.currentScript` null | Post-build `fix-build.js` adds `getElementById('app')` fallback |
-| All API calls 404 | Nginx rewrite double `/v3` | Use `rewrite ^/api(/.*)$ $1 break` (not `/v3$1`) |
-| Log tail 404 | Log-sidecar on different network | Proxy via host gateway: `http://172.20.0.1:9999` |
-| Health shows "Down" | Misconfigured health endpoint | Needs separate `location = /api/health` block |
+| Blank white page | SvelteKit hydration failure | Check browser console; verify `build/` is current (`make build`) |
+| Stats show 0 peers/sessions | API unreachable | Check `docker ps` — is `api` healthy? |
+| Health shows "Down" | API container not ready | Wait for `condition: service_healthy`; check `docker logs honcho-deploy_api_1` |
+| Log Tail "Disconnected" | Log-sidecar unreachable | Check `docker ps` — is `honcho-log-sidecar` running? |
+| Log Tail 404 | nginx config not loaded | Run `make deploy` to reload nginx config |
 | Stale data after update | Browser cache | Hard refresh (Ctrl+Shift+R) |
-| Page renders 0 peers/sessions | API returns 404 | Check nginx rewrite and Honcho API container name |
+| nginx config syntax error | Bad config | `docker exec honcho-deploy_honcho-dashboard_1 nginx -t` |
 
 ---
 
