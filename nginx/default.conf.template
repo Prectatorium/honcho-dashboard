@@ -1,4 +1,10 @@
-# /home/mint/honcho-dashboard/nginx/default.conf
+# /home/mint/honcho-dashboard/nginx/default.conf.template
+# Dynamic CORS origin reflection — CORS_ORIGINS is set via env var
+# (envsubst replaces ${CORS_ORIGINS} at container start)
+#
+# Default: CORS_ORIGINS="^https?://localhost(:\d+)?$"
+# Example with LAN: CORS_ORIGINS="^https?://localhost(:\d+)?$|^https?://192\.168\.\d+\.\d+(:\d+)?$"
+#
 # Fixed: dynamic CORS origin reflection (replaces broken * + Credentials combo)
 # Fixed: OPTIONS preflight handled before proxy, no duplicate headers
 # Added: security headers
@@ -14,18 +20,10 @@ server {
     add_header X-Content-Type-Options "nosniff" always;
     add_header X-XSS-Protection "1; mode=block" always;
 
-    # Dynamic CORS origin — reflect $http_origin only for trusted LAN/public origins
+    # Dynamic CORS origin — reflect $http_origin only for trusted origins
+    # CORS_ORIGINS is a regex pattern set by the container's env var
     set $cors_origin "";
-    if ($http_origin ~ '^https?://localhost(:\d+)?$') {
-        set $cors_origin $http_origin;
-    }
-    if ($http_origin ~ '^https?://192\.168\.88\.\d+(:\d+)?$') {
-        set $cors_origin $http_origin;
-    }
-    if ($http_origin ~ '^https?://mint-server(\.lan\.local)?(:\d+)?$') {
-        set $cors_origin $http_origin;
-    }
-    if ($http_origin ~ '^https?://prectatorium\.dynu\.net(:\d+)?$') {
+    if ($http_origin ~ '${CORS_ORIGINS}') {
         set $cors_origin $http_origin;
     }
 
@@ -43,7 +41,7 @@ server {
 
     # ── Log sidecar — SSE stream ──
     location /api/logs/ {
-        proxy_pass http://honcho-log-sidecar:9999/logs/;
+        proxy_pass http://log-sidecar:9999/logs/;
         proxy_http_version 1.1;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;

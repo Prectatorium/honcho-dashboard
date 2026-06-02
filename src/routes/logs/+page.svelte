@@ -142,7 +142,7 @@
   }
 </script>
 
-<div class="flex flex-col h-full">
+<div class="relative flex flex-col h-[calc(100dvh-3rem)] overflow-hidden">
   <!-- Header -->
   <div class="shrink-0 border-b border-border pb-3 mb-3">
     <div class="flex items-center justify-between mb-3">

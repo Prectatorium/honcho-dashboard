@@ -11,8 +11,8 @@ build:
 	npx vite build
 
 deploy: build
-	docker exec honcho-deploy_honcho-dashboard_1 nginx -s reload 2>/dev/null || \
-		(echo "WARN: nginx reload failed. Run: docker-compose restart honcho-dashboard")
+	cd ~/honcho-deploy && docker-compose restart honcho-dashboard 2>/dev/null || \
+		(echo "WARN: restart failed. Run: docker-compose up -d" && exit 1)
 	@echo "Dashboard updated at http://localhost:3000"
 
 rebuild: build
