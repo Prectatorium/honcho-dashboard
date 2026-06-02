@@ -2,6 +2,7 @@
   "name": "honcho-dashboard",
   "type": "module",
   "private": true,
+  "license": "MIT",
   "version": "1.0.0",
   "scripts": {
     "dev": "vite dev",

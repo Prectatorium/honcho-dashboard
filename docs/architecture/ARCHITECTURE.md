@@ -1,7 +1,28 @@
 # Honcho Dashboard — Architecture & Implementation Guide
 
-> **Status:** ✅ Deployed and running (2026-05-29)
+> **Status:** ✅ Deployed and running (2026-06-02)
 > **Stack:** SvelteKit 2.61 (Svelte 5 runes) + TypeScript + Tailwind CSS v4 + Vite 8 + nginx + Docker
+
+---
+
+## Table of Contents
+
+1. [System Architecture](#1-system-architecture)
+2. [Data Flow & Reactive Layer](#2-data-flow--reactive-layer)
+3. [Type Safety](#3-type-safety)
+4. [Pages & Features](#4-pages--features)
+5. [Error Handling](#5-error-handling)
+6. [Accessibility](#6-accessibility)
+7. [Performance](#7-performance)
+8. [Deployment](#8-deployment)
+   - 8.1 [Architecture Diagram](#81-architecture)
+   - 8.2 [Docker Compose Configuration](#82-docker-compose-configuration)
+   - 8.3 [nginx Configuration](#83-nginx-configuration)
+   - 8.4 [CORS Configuration](#84-cors-configuration)
+   - 8.5 [Common Operations](#85-common-operations)
+   - 8.6 [Data Persistence](#86-data-persistence)
+   - 8.7 [Troubleshooting](#87-troubleshooting)
+9. [Development](#9-development)
 
 ---
 
@@ -41,7 +62,7 @@
 │                                                      │
 │  ┌────────────────────┐  ┌────────────────────────┐  │
 │  │  Honcho API :8000  │  │  Log Sidecar :9999     │  │
-│  │  PostgreSQL :5432  │  │  (same network)        │  │
+│  │  PostgreSQL :5432  │  │  (Docker socket)       │  │
 │  │  Redis :6379       │  │                        │  │
 │  │  Deriver           │  │                        │  │
 │  └────────────────────┘  └────────────────────────┘  │
@@ -59,7 +80,23 @@
 | **API Client** | `HonchoClient` class | Thin wrapper over `fetch`; typed via OpenAPI-generated types |
 | **Reverse Proxy** | nginx (Alpine) | Serves static SPA + proxies `/api/*`; eliminates CORS |
 | **Build Output** | Static (`adapter-static`) | No Node.js server in production; nginx serves pre-built files |
-|| **Container** | `nginx:alpine` with bind-mounted build output | No image rebuild for code changes; build on host, serve from container |
+| **Container** | `nginx:alpine` with bind-mounted build output | No image rebuild for code changes; build on host, serve from container |
+
+### 1.3 Bind-Mount Pattern
+
+The dashboard container is `nginx:alpine` — no custom Dockerfile. Everything is bind-mounted from the host:
+
+| Mount | Host Path | Container Path | Purpose |
+|-------|-----------|---------------|---------|
+| SPA assets | `~/honcho-dashboard/build/` | `/usr/share/nginx/html` | SvelteKit static output |
+| nginx template | `~/honcho-dashboard/nginx/default.conf.template` | `/etc/nginx/templates/default.conf.template` | Config template (envsubst at start) |
+| Entrypoint | `~/honcho-dashboard/nginx/docker-entrypoint.sh` | `/docker-entrypoint.sh` | envsubst → nginx |
+
+**Why bind-mounts:**
+- Dashboard updates (`make deploy`) don't need container rebuild
+- `docker-compose down/up` preserves the dashboard automatically
+- nginx config changes take effect with container restart (entrypoint re-runs)
+- No custom Dockerfile to maintain
 
 ---
 
@@ -145,7 +182,7 @@ npx openapi-typescript honcho-openapi.json -o src/lib/api/types.ts
 
 ---
 
-## 4. Pages
+## 4. Pages & Features
 
 | Route | Title | Key Features |
 |-------|-------|--------------|
@@ -197,4 +234,171 @@ npx openapi-typescript honcho-openapi.json -o src/lib/api/types.ts
 
 ## 8. Deployment
 
-See `DEPLOY.md` for nginx configuration, Docker setup, and update procedures.
+### 8.1 Architecture
+
+```text
+Browser → host:3000 → nginx container (:3000)
+                          ├─ /            → /usr/share/nginx/html (SPA)
+                          ├─ /_app/*      → immutable hashed assets (long-term cache)
+                          ├─ /api/health  → proxy_pass http://api:8000/health
+                          ├─ /api/v3/*    → proxy_pass http://api:8000/v3/*
+                          └─ /api/logs/*  → proxy_pass http://honcho-log-sidecar:9999/logs/*
+```
+
+All API calls go through nginx proxy — no CORS needed for same-origin browser requests.
+
+### 8.2 Docker Compose Configuration
+
+The dashboard and log-sidecar are defined in `docker-compose.override.yml` (auto-loaded alongside `docker-compose.yml` in the `~/honcho-deploy/` directory):
+
+```yaml
+# ~/honcho-deploy/docker-compose.override.yml
+services:
+  honcho-dashboard:
+    image: nginx:alpine
+    entrypoint: ["/bin/sh", "/docker-entrypoint.sh"]
+    volumes:
+      - /home/user/honcho-dashboard/build:/usr/share/nginx/html:ro
+      - /home/user/honcho-dashboard/nginx/default.conf.template:/etc/nginx/templates/default.conf.template:ro
+      - /home/user/honcho-dashboard/nginx/docker-entrypoint.sh:/docker-entrypoint.sh:ro
+    ports:
+      - "3000:3000"
+    environment:
+      - CORS_ORIGINS=^https?://localhost(:\d+)?$
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+
+  log-sidecar:
+    image: honcho-deploy_log-sidecar:latest
+    container_name: honcho-log-sidecar
+    ports:
+      - "9999:9999"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    environment:
+      - PORT=9999
+      - HOST=0.0.0.0
+      - TAIL_LINES=200
+      - COMPOSE_PROJECT=honcho-deploy
+    restart: unless-stopped
+```
+
+> [!NOTE]
+> The `docker-compose.override.yml` lives in a separate `~/honcho-deploy/` directory (not in this repo). It is deployment-specific. Adjust paths and `CORS_ORIGINS` to match your setup.
+
+Auto-loaded by `docker-compose up` — no `-f` flags needed.
+
+### 8.3 nginx Configuration
+
+The nginx config is generated from `nginx/default.conf.template` via the `nginx/docker-entrypoint.sh` entrypoint script:
+
+1. Container starts → entrypoint runs
+2. `envsubst '${CORS_ORIGINS}'` substitutes only the `CORS_ORIGINS` variable into the template
+3. Result is written to `/etc/nginx/conf.d/default.conf`
+4. nginx starts in foreground
+
+This preserves nginx's own variable references (`$http_origin`, `$request_method`, etc.) while injecting your custom CORS pattern.
+
+**Key responsibilities of the nginx config:**
+- **SPA routing** — all non-asset paths serve `index.html`
+- **Static assets** — `/_app/` served with 1-year cache (hashed filenames)
+- **API proxy** — `/api/*` → `http://api:8000` (Honcho API container)
+- **Log sidecar** — `/api/logs/*` → `http://honcho-log-sidecar:9999` (SSE streams)
+- **Health check** — `/api/health` → `http://api:8000/health`
+- **CORS** — dynamic origin reflection via `$cors_origin` variable
+- **Security headers** — X-Frame-Options, X-Content-Type-Options, X-XSS-Protection
+
+### 8.4 CORS Configuration
+
+nginx reflects the browser's `Origin` header only for origins matching the `CORS_ORIGINS` environment variable — a regex pattern set at container start.
+
+**Default** (localhost only):
+```text
+CORS_ORIGINS="^https?://localhost(:\d+)?$"
+```
+
+**Example — LAN + Dynu:**
+```text
+CORS_ORIGINS="^https?://localhost(:\d+)?$|^https?://192\.168\.\d+\.\d+(:\d+)?$|^https?://.+\.dynu\.net(:\d+)?$"
+```
+
+> [!IMPORTANT]
+> The template uses `${CORS_ORIGINS}` as a placeholder. Only this variable is substituted by `envsubst` — nginx's own `$variable` references are preserved.
+
+### 8.5 Common Operations
+
+#### Update dashboard code (HTML/CSS/JS)
+
+```bash
+cd ~/honcho-dashboard
+make deploy
+# Equivalent to: npx vite build && cd ~/honcho-deploy && docker-compose restart honcho-dashboard
+```
+
+> [!TIP]
+> `make deploy` restarts the container, which re-runs the entrypoint and regenerates the nginx config from the template. If you only changed SPA code (not nginx config), a reload would suffice, but restart is fast enough for nginx:alpine.
+
+#### Update nginx config or CORS origins
+
+```bash
+vim ~/honcho-dashboard/nginx/default.conf.template  # or update CORS_ORIGINS in docker-compose.override.yml
+cd ~/honcho-deploy && docker-compose up -d           # recreate container with new env/template
+```
+
+> [!WARNING]
+> Changing `CORS_ORIGINS` in `docker-compose.override.yml` requires `docker-compose up -d` (recreate container with new env vars). Restart alone does not pick up environment changes.
+
+#### Full stack restart (preserves data volumes)
+
+```bash
+cd ~/honcho-deploy
+docker-compose down && docker-compose up -d
+# Dashboard comes back automatically with current build + config
+```
+
+### 8.6 Data Persistence
+
+| Volume | Container | Path | Survives `down/up`? |
+|--------|-----------|------|---------------------|
+| `pgdata` | database | `/var/lib/postgresql/data/pgdata` | ✅ Yes |
+| `redis-data` | redis | `/data` | ✅ Yes |
+| bind-mount | dashboard | `/usr/share/nginx/html` | ✅ Yes (host filesystem) |
+| bind-mount | dashboard | nginx template + entrypoint | ✅ Yes (host filesystem) |
+
+> [!CAUTION]
+> Do **NOT** use `docker-compose down -v` unless you want to wipe Honcho data.
+
+### 8.7 Troubleshooting
+
+| Symptom | Cause | Fix |
+|---------|-------|-----|
+| Blank white page | SvelteKit hydration failure | Check browser console; verify `build/` is current (`make build`) |
+| Stats show 0 peers/sessions | API unreachable | Check `docker ps` — is `api` healthy? |
+| Health shows "Down" | API container not ready | Wait for `condition: service_healthy`; check `docker logs honcho-deploy_api_1` |
+| Log Tail "Disconnected" | Log-sidecar unreachable | Check `docker ps` — is `honcho-log-sidecar` running? |
+| Log Tail 404 | nginx config not generated | Run `make deploy` to restart container with fresh template |
+| Stale data after update | Browser cache | Hard refresh (Ctrl+Shift+R) |
+| nginx config syntax error | Bad template | Check template syntax, then `docker exec honcho-deploy_honcho-dashboard_1 nginx -t` |
+| CORS not working for my domain | Wrong CORS_ORIGINS pattern | Update `CORS_ORIGINS` in `docker-compose.override.yml` and run `docker-compose up -d` |
+
+---
+
+## 9. Development
+
+```bash
+cd ~/honcho-dashboard
+pnpm install
+pnpm dev        # Dev server at localhost:5173 with API proxy
+pnpm build      # Production build → ./build/
+pnpm preview    # Preview production build locally
+```
+
+---
+
+## Related Documentation
+
+- **README.md** — Project overview, quick start, configuration
+- **CONTRIBUTING.md** — How to contribute, coding standards
+- **Makefile** — `make build`, `make deploy`, `make rebuild` targets
